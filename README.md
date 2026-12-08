@@ -40,6 +40,8 @@ the address it gets is printed on the serial monitor.
 platformio.ini          build environments (control / selftest)
 lib/CarHW/              shared drivers: car_pins.h (pin map), PCA9685, PCF8574, ultrasonic, battery, IR, buzzer
 src/control/main.cpp    web server, JSON API, camera stream, drive modes, motor watchdog
+src/control/vision.cpp  leg detector task: JPEG -> 160 px gray, tracking, path plan, teaching, storage
+src/control/legs_core.h HOG features + linear SVM (Pegasos) + sliding window, plain C++
 src/selftest/main.cpp   serial self-test
 web/index.html          control page (embedded into the firmware at build time – just edit and re-flash)
 ```
@@ -58,11 +60,34 @@ for errors and for `/capture` (base64 JPEG). Plain `{"ok":true}` answers are not
 | `/api/stop` | stops everything, back to manual |
 | `/api/mode` | `m` = manual / line / avoid |
 | `/api/servo` | `pan` 0..180, `tilt` 80..180 |
-| `/api/buzz` | `hz`, `ms` or `tune=1` |
+| `/api/buzz` | `hz`, `ms`; or `tune=1` (chime) / `tune=2` (Chess, slowed); or `siren` = 0 off, 1 wail, 2 yelp, 3 hi-lo |
 | `/api/led` | `mode` = off/solid/blink/breathe/rainbow/chase/police, `c` = RRGGBB, `b` = 0..255 |
 | `/api/pixel` | `i` = 0..11 (-1 all), `c` = RRGGBB |
 | `/api/config` | `speed`, `min`, `inv` (bit mask), `swap` – saved in flash |
 | `/api/cam` | `fs` = QVGA..UXGA, `q`, `vflip`, `hmirror`, `bright` |
 | `/api/ir` | `drive` = 0/1 |
+| `/api/vision` | leg detector: no params = status; `on`=0/1, `thr`=score×100, `snap=1`, `pos=x,y,w,h&snap=id` (per mille), `neg=1&snap=id`, `train=1`, `reset=1` |
+| `/vision/snap.jpg` | the leg detector's teaching snapshot (USB: `/vision/snap`) |
 | `/capture` | JPEG snapshot |
 | `:81/stream` | MJPEG stream |
+
+## Follow me – leg detector (step 1: detect + plan, no driving yet)
+
+Runs entirely on the ESP32. Each camera frame is decoded at reduced scale to a 160 px wide grayscale
+image; HOG-style features (8×8 px cells, 9 orientations) are scored by a **linear SVM** with a sliding
+4×6-cell window over 6 scales. About 650 windows per frame, roughly 5–8 analysed frames per second.
+
+The SVM is trained **on the car** from pictures you label on the control page (card *Follow me*):
+
+1. Stand in front of the car and press **Snapshot**.
+2. Drag a box around your legs (floor up) and press **These are legs**. Pictures with nobody in view:
+   **No legs here**. Each picture becomes ~18 leg samples (scale/shift/mirror variations) and ~25
+   not-leg samples from the rest of the picture.
+3. Teach 10–20 pictures (near / far, left / right, a few empty ones), press **Train**.
+4. Turn the **Detector on**. Green box = the person it locked on to, blue dashed line = the path it
+   would take, plus direction, rough distance and the wheel speeds it *would* use. Where it is wrong,
+   take another snapshot – its current guesses are shown in yellow and the wrong ones become hard negatives.
+
+Samples and model are stored in the flash data partition (LittleFS), so they survive reboots and
+re-flashing (they are only lost with *Reset data* or a full flash erase).
+Tuning constants (field of view, distance estimate, follow distance) are at the top of `vision.cpp`.

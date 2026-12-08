@@ -5,6 +5,7 @@
 // page (web/index.html, embedded at build time) at http://192.168.4.1
 //   port 80 : page + JSON API (/api/...) + /capture snapshot
 //   port 81 : /stream  MJPEG camera stream
+//   leg detector (follow-me, step 1: detect + plan a path, no driving): vision.cpp / legs_core.h
 //
 // Threading: HTTP handlers only write "command" variables; loop() owns the I2C bus, the LEDs,
 // the ADC and the buzzer, and applies the commands. If the page stops sending drive commands
@@ -21,6 +22,7 @@
 #include "mbedtls/base64.h"
 #include "CarHW.h"
 #include "wifi_config.h"
+#include "vision.h"
 
 using namespace car;
 
@@ -54,6 +56,8 @@ static volatile bool     servoDirty = true;
 static volatile uint32_t toneHz = 0, toneMs = 0;
 static volatile bool     toneDirty = false;
 static volatile int      tuneRequest = 0;      // 0 = none, else song number (1 = chime, 2 = chess)
+static volatile int      sirenRequest = -1;    // -1 = none, 0 = siren off, 1 wail, 2 yelp, 3 hi-lo
+static volatile int      sSiren = 0;           // siren playing now
 static volatile bool     irDrive = true;
 
 static volatile LedMode  ledMode = LED_SOLID;
@@ -232,7 +236,7 @@ static bool cameraBegin() {
   bool ps = psramFound();
   c.frame_size = ps ? FRAMESIZE_UXGA : FRAMESIZE_QVGA;  // allocate the biggest buffers, shrink below
   c.jpeg_quality = 12;
-  c.fb_count = ps ? 2 : 1;
+  c.fb_count = ps ? 3 : 1;  // stream + leg detector + snapshot may each hold one
   c.fb_location = ps ? CAMERA_FB_IN_PSRAM : CAMERA_FB_IN_DRAM;
   c.grab_mode = ps ? CAMERA_GRAB_LATEST : CAMERA_GRAB_WHEN_EMPTY;
   if (esp_camera_init(&c) != ESP_OK) return false;
@@ -308,11 +312,11 @@ static bool cStatus(const char *, char *out, size_t len) {
            "\"servo\":[%d,%d],\"led\":{\"mode\":\"%s\",\"c\":\"%06X\",\"b\":%d},\"px\":%s,"
            "\"speed\":%d,\"minDuty\":%d,\"inv\":%d,\"swap\":%d,"
            "\"cam\":%d,\"fs\":\"%s\",\"q\":%d,\"vflip\":%d,\"hmirror\":%d,\"fps\":%.1f,\"viewers\":%d,"
-           "\"pca\":%d,\"up\":%u,\"heap\":%u,\"psram\":%u,\"clients\":%d,\"sta\":\"%s\",\"rssi\":%d}",
+           "\"siren\":%d,\"pca\":%d,\"up\":%u,\"heap\":%u,\"psram\":%u,\"clients\":%d,\"sta\":\"%s\",\"rssi\":%d}",
            bat, batteryPercent(bat), sBatMv, sLight, sDist, sTrack, ir, sIrCount, irDrive ? 1 : 0,
            kModeNames[mode], sMotor[0], sMotor[1], sMotor[2], sMotor[3], servoTarget[0], servoTarget[1],
            kLedNames[ledMode], ledColor, ledBright, px, cfgSpeed, cfgMinDuty, cfgInvert, cfgSwap ? 1 : 0,
-           camOk ? 1 : 0, fsName(fs), q, vf, hm, f, streamClients, pcaReady() ? 1 : 0, now / 1000,
+           camOk ? 1 : 0, fsName(fs), q, vf, hm, f, streamClients, sSiren, pcaReady() ? 1 : 0, now / 1000,
            ESP.getFreeHeap(), ESP.getFreePsram(), WiFi.softAPgetStationNum(),
            sta ? WiFi.localIP().toString().c_str() : "", sta ? WiFi.RSSI() : 0);
   return true;
@@ -364,6 +368,8 @@ static bool cServo(const char *q, char *out, size_t len) {
 static bool cBuzz(const char *q, char *out, size_t len) {
   int hz = 2000, ms = 200, tune = 0;
   if (qInt(q, "tune", tune) && tune) { tuneRequest = tune; return ok(out, len); }
+  int siren;
+  if (qInt(q, "siren", siren)) { sirenRequest = constrain(siren, 0, 3); return ok(out, len); }
   qInt(q, "hz", hz);
   qInt(q, "ms", ms);
   toneHz = constrain(hz, 0, 10000);
@@ -451,6 +457,7 @@ static const Cmd kCmds[] = {
     {"/api/status", cStatus}, {"/api/drive", cDrive}, {"/api/motor", cMotor},   {"/api/stop", cStop},
     {"/api/servo", cServo},   {"/api/buzz", cBuzz},   {"/api/led", cLed},       {"/api/pixel", cPixel},
     {"/api/mode", cMode},     {"/api/ir", cIr},       {"/api/config", cConfig}, {"/api/cam", cCam},
+    {"/api/vision", cVision},
 };
 
 // ======================================================================
@@ -528,6 +535,7 @@ static void startServers() {
     u.method = HTTP_GET;
     u.uri = "/";        u.handler = hIndex;   httpd_register_uri_handler(web, &u);
     u.uri = "/capture"; u.handler = hCapture; httpd_register_uri_handler(web, &u);
+    u.uri = "/vision/snap.jpg"; u.handler = hVisionSnap; httpd_register_uri_handler(web, &u);
     for (auto &c : kCmds) {
       u.uri = c.path;
       u.handler = hApi;
@@ -558,20 +566,32 @@ static void startServers() {
 //   camera  : "/capture" -> "@/capture <base64 JPEG>"
 // Lines that do not start with '@' are log messages.
 // ======================================================================
-static void serialCapture() {
-  camera_fb_t *fb = camOk ? esp_camera_fb_get() : nullptr;
-  if (!fb) { Serial.print("@/capture -\n"); return; }
-  Serial.print("@/capture ");
+static void serialJpeg(const char *path, const uint8_t *buf, size_t len) {
+  Serial.printf("@%s ", path);
   unsigned char enc[1028];
   size_t olen;
-  for (size_t i = 0; i < fb->len; i += 768) {  // 768 = multiple of 3, so chunks concatenate cleanly
-    size_t n = min((size_t)768, fb->len - i);
-    mbedtls_base64_encode(enc, sizeof enc, &olen, fb->buf + i, n);
+  for (size_t i = 0; i < len; i += 768) {  // 768 = multiple of 3, so chunks concatenate cleanly
+    size_t n = min((size_t)768, len - i);
+    mbedtls_base64_encode(enc, sizeof enc, &olen, buf + i, n);
     Serial.write(enc, olen);
   }
   Serial.print("\n");
+}
+
+static void serialCapture() {
+  camera_fb_t *fb = camOk ? esp_camera_fb_get() : nullptr;
+  if (!fb) { Serial.print("@/capture -\n"); return; }
+  serialJpeg("/capture", fb->buf, fb->len);
   esp_camera_fb_return(fb);
   streamFrames++;
+}
+
+static void serialSnap() {  // the leg detector's teaching snapshot
+  const uint8_t *buf;
+  size_t len;
+  if (!visionSnapAcquire(&buf, &len)) { Serial.print("@/vision/snap -\n"); return; }
+  serialJpeg("/vision/snap", buf, len);
+  visionSnapRelease();
 }
 
 static void serialLine(char *line, char *out, size_t len) {
@@ -580,6 +600,7 @@ static void serialLine(char *line, char *out, size_t len) {
   if (q) *q++ = 0;
   else q = (char *)"";
   if (!strcmp(line, "/capture")) { serialCapture(); return; }
+  if (!strcmp(line, "/vision/snap")) { serialSnap(); return; }
   for (auto &c : kCmds) {
     if (strcmp(line, c.path)) continue;
     bool good = c.fn(q, out, len);
@@ -660,6 +681,7 @@ void setup() {
 
   strip.begin();
   camOk = cameraBegin();
+  if (camOk) visionBegin();
   irBegin();
   Serial.printf("# Camera: %s\n", camOk ? "OK" : "FAILED");
   Serial.printf("# PCA9685: %s\n", pcaReady() ? "OK" : "NOT FOUND (motors/servos disabled)");
@@ -688,6 +710,8 @@ void loop() {
   static uint32_t tTrack = 0, tSonic = 0, tLight = 0, tBat = 0, toneEnd = 0, tuneNext = 0;
   static int tunePos = -1, tuneSong = 0;
   static bool tuneGap = false;
+  static int siren = 0;
+  static uint32_t sirenStart = 0, sirenNext = 0;
 
   // ---- IR ----
   uint32_t code;
@@ -735,17 +759,27 @@ void loop() {
   }
 
   // ---- buzzer ----
+  if (sirenRequest >= 0) {
+    siren = sirenRequest;
+    sirenRequest = -1;
+    tunePos = -1;
+    toneHz = 0;
+    sirenStart = sirenNext = now;
+    if (!siren) buzzerTone(0);
+  }
   if (tuneRequest) {
     int s = tuneRequest - 1;
     tuneRequest = 0;
     if (s >= 0 && s < kSongCount) {
-      toneHz = 0;  // a song interrupts any beep/horn
+      toneHz = 0;  // a song interrupts any beep/horn/siren
+      siren = 0;
       tuneSong = s; tunePos = 0; tuneGap = false; tuneNext = now;
     }
   }
-  if (toneDirty) {
+  if (toneDirty) {  // beep / horn / stop also end a song or siren
     toneDirty = false;
     tunePos = -1;
+    siren = 0;
     buzzerTone(toneHz);
     toneEnd = now + toneMs;
   }
@@ -763,7 +797,24 @@ void loop() {
     }
   }
 
+  if (siren && (int32_t)(now - sirenNext) >= 0) {  // police sirens: frequency updated every 10 ms
+    const uint32_t t = now - sirenStart;
+    float hz = 0;
+    if (siren == 1) {         // wail: slow rise and fall, 4 s
+      float ph = (t % 4000) / 4000.0f;
+      hz = 650 + 850 * (ph < 0.6f ? ph / 0.6f : (1 - ph) / 0.4f);
+    } else if (siren == 2) {  // yelp: fast rising sweeps
+      hz = 650 + 850 * ((t % 330) / 330.0f);
+    } else {                  // hi-lo: two alternating tones
+      hz = (t % 1000) < 500 ? 1300 : 950;
+    }
+    buzzerTone((uint32_t)hz);
+    sirenNext = now + 10;
+  }
+  sSiren = siren;
+
   // ---- LEDs ----
   updateLeds(now);
+  visionSetContext(servoTarget[0], sDist);
   delay(2);
 }

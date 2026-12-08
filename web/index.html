@@ -69,6 +69,13 @@
   .cam img { width: 100%; height: 100%; object-fit: contain; display: block; visibility: hidden; }
   .cam img.live { visibility: visible; }
   .cam .ph { position: absolute; color: var(--muted); text-align: center; padding: 20px; }
+  .cam canvas.ov { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .teach { position: relative; background: #000; border-radius: 10px; overflow: hidden; aspect-ratio: 4 / 3;
+    margin-top: 12px; touch-action: none; cursor: crosshair; max-width: 560px; }
+  .teach canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .teach .ph { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    color: var(--muted); text-align: center; padding: 24px; }
+  .vgrid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); }
   .cam .badge { position: absolute; left: 8px; top: 8px; background: #000a; padding: 2px 8px; border-radius: 6px; font-size: 12px; }
 
   /* joystick */
@@ -141,6 +148,7 @@
     <h2>Camera <span class="sp"></span><span id="fps" class="muted mono"></span></h2>
     <div class="cam">
       <img id="camImg" alt="">
+      <canvas class="ov" id="camOv"></canvas>
       <div class="ph" id="camPh">Camera off</div>
       <span class="badge" id="camBadge" hidden></span>
     </div>
@@ -159,6 +167,46 @@
       <input type="range" id="camQ" min="6" max="40" value="12">
     </div>
     <div class="hint" id="camHint" hidden>Over the USB cable pick QVGA for smoother video (frames are sent one by one at 921600 baud).</div>
+  </section>
+
+  <!-- Follow me: leg detector (step 1: detect + plan, no driving) -->
+  <section class="card wide">
+    <h2>Follow me · leg detector <span class="sp"></span><span id="vStat" class="muted mono"></span></h2>
+    <div class="vgrid">
+      <div>
+        <div class="row">
+          <button id="vOn">Detector off</button>
+          <span id="vModel" class="muted">--</span>
+        </div>
+        <div class="field">
+          <div class="top"><label>Threshold (higher = fewer but surer boxes)</label><span id="vThrV">0.00</span></div>
+          <input type="range" id="vThr" min="-150" max="200" step="5" value="0">
+        </div>
+        <div class="kv" style="margin-top:14px">
+          <span class="muted">Target</span><b id="vState">--</b>
+          <span class="muted">Direction</span><b id="vBear">--</b>
+          <span class="muted">Distance</span><b id="vDist">--</b>
+          <span class="muted">Planned wheels</span><b id="vWheels">--</b>
+        </div>
+        <div class="hint">The car does <b>not</b> drive yet: this only finds the legs, locks on to one person
+          (green box) and draws the path it would take (blue). Yellow dashed boxes = other detections.</div>
+      </div>
+      <div>
+        <div class="teach" id="teach"><canvas id="snapCv"></canvas>
+          <div class="ph" id="snapPh">Teach it first: stand in front of the car, take a snapshot,
+            then drag a box around your legs on the picture.</div></div>
+        <div class="row" style="margin-top:10px">
+          <button id="vSnap">Snapshot</button>
+          <button id="vPos" disabled>✔ These are legs</button>
+          <button id="vNeg" disabled>✘ No legs here</button>
+          <button id="vTrain">Train</button>
+          <button id="vReset">Reset data</button>
+        </div>
+        <div class="hint" id="teachMsg">Teach 10–20 pictures: different distances, left / right / centre,
+          a few without anyone in view. Then press Train, turn the detector on, and add more pictures
+          wherever it gets it wrong.</div>
+      </div>
+    </div>
   </section>
 
   <!-- Drive -->
@@ -263,6 +311,12 @@
       <button id="tune">Play tune</button>
       <button id="chess">♟ Chess (slowed)</button>
       <button id="buzzStop">Stop</button>
+    </div>
+    <div class="row">
+      <button id="police">🚨 Police (lights + siren)</button>
+      <button data-siren="1">Wail</button>
+      <button data-siren="2">Yelp</button>
+      <button data-siren="3">Hi-lo</button>
     </div>
     <div class="field">
       <div class="top"><label>Tone</label><span id="hzV">2000 Hz</span></div>
@@ -418,7 +472,7 @@
     const qs = new URLSearchParams(params).toString();
     if (usbOn()) {
       const line = path + (qs ? "?" + qs : "");
-      if (path === "/api/status") return JSON.parse(await usbRequest(path, line, timeout));
+      if (path === "/api/status" || path === "/api/vision") return JSON.parse(await usbRequest(path, line, timeout));
       await usbWrite(line);
       return { ok: true };
     }
@@ -511,6 +565,8 @@
     $("sta").textContent = s.sta ? `${s.sta} (${s.rssi} dBm)` : "not connected";
     $("pca").textContent = s.pca ? "PCA9685 OK" : "NOT FOUND";
     $("camSt").textContent = s.cam ? `OV2640 OK · ${s.viewers} viewer(s)` : "not available";
+    qsa("[data-siren]").forEach(b => b.classList.toggle("on", s.siren == b.dataset.siren));
+    $("police").classList.toggle("on", !!s.siren && s.led.mode === "police");
 
     if (!synced) {  // copy the car's settings into the controls once per connection
       synced = true;
@@ -646,6 +702,20 @@
   $("tune").onclick = () => send("/api/buzz", { tune: 1 });
   $("chess").onclick = () => send("/api/buzz", { tune: 2 });
   $("buzzStop").onclick = () => send("/api/buzz", { hz: 0, ms: 0 });
+  // police: siren patterns, and lights + siren together (the lights go back to what they were)
+  let policeLedBefore = null;
+  qsa("[data-siren]").forEach(b => b.onclick = () => send("/api/buzz", { siren: st.siren == b.dataset.siren ? 0 : b.dataset.siren }));
+  $("police").onclick = () => {
+    if (st.siren && policeLedBefore) {
+      send("/api/buzz", { siren: 0 });
+      send("/api/led", { mode: policeLedBefore });
+      policeLedBefore = null;
+    } else {
+      policeLedBefore = st.led && st.led.mode !== "police" ? st.led.mode : "solid";
+      send("/api/led", { mode: "police" });
+      send("/api/buzz", { siren: 1 });
+    }
+  };
   $("hz").oninput = e => $("hzV").textContent = e.target.value + " Hz";
 
   // ---------- motor test / setup ----------
@@ -709,6 +779,197 @@
     a.href = img.src; a.download = `car-${Date.now()}.jpg`; a.click();
   };
   restartCamera();
+
+  // ---------- follow me: leg detector ----------
+  const ov = $("camOv"), snapCv = $("snapCv"), teachEl = $("teach");
+  const STATES = {
+    off: "detector off", untrained: "not trained - teach it below", searching: "searching…",
+    confirming: "found something…", approach: "locked - would drive closer",
+    hold: "locked - close enough, would wait", turn: "locked - close, would turn to face"
+  };
+  let vs = null, vPend = false, vLast = 0, vThrSynced = false;
+
+  async function vPoll(force) {
+    if (vPend || !online) return;
+    const now = Date.now();
+    if (force !== true && !(vs && vs.on) && now - vLast < 1500) return;  // slow poll while off
+    vPend = true; vLast = now;
+    try {
+      const r = await api("/api/vision", {}, 2000);
+      if (r && "on" in r) { vs = r; renderVision(); }
+      else if (r && r.ok === false) $("vModel").textContent = r.error;
+    } catch (e) { /* offline */ } finally { vPend = false; }
+  }
+  setInterval(vPoll, 200);
+
+  function renderVision() {
+    const v = vs, p = v.plan || {};
+    $("vOn").textContent = v.on ? "Detector on" : "Detector off";
+    $("vOn").classList.toggle("on", !!v.on);
+    $("vStat").textContent = v.on ? `${v.fps.toFixed(1)} fps · ${v.ms} ms/frame` : "";
+    $("vModel").textContent = (v.model ? `trained (accuracy: legs ${v.acc[0]}%, not-legs ${v.acc[1]}%)` : "not trained yet") +
+      ` · samples: ${v.pos} legs / ${v.neg} not-legs` + (v.fsOk ? "" : " · NOT SAVED (no storage)");
+    if (!vThrSynced) { vThrSynced = true; setRange("vThr", v.thr, true); }
+    $("vState").textContent = STATES[p.state] || p.state || "--";
+    $("vBear").textContent = p.bearing === undefined ? "--" :
+      Math.abs(p.bearing) < 2 ? "straight ahead" : `${Math.abs(p.bearing).toFixed(0)}° ${p.bearing > 0 ? "right" : "left"}`;
+    $("vDist").textContent = p.dist === undefined ? "--" :
+      `≈ ${p.dist.toFixed(2)} m ${p.sonic ? "(ultrasonic)" : "(from box size, rough)"}`;
+    $("vWheels").textContent = p.l === undefined ? "--" : `L ${p.l}% · R ${p.r}% (not applied)`;
+    drawOverlay();
+  }
+
+  function fitRect(el, nw, nh) {  // where an object-fit: contain picture lands inside el
+    const W = el.clientWidth, H = el.clientHeight, a = nw / nh;
+    let w = W, h = W / a;
+    if (h > H) { h = H; w = H * a; }
+    return { x: (W - w) / 2, y: (H - h) / 2, w, h };
+  }
+  function prepCanvas(cv, el) {
+    const dpr = devicePixelRatio || 1, W = el.clientWidth, H = el.clientHeight;
+    if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) {
+      cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+    }
+    const g = cv.getContext("2d");
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, W, H);
+    return g;
+  }
+  function drawBox(g, r, b, color, width, dash, label) {  // b = [x, y, w, h] in 1/1000 of the picture
+    const x = r.x + b[0] / 1000 * r.w, y = r.y + b[1] / 1000 * r.h, w = b[2] / 1000 * r.w, h = b[3] / 1000 * r.h;
+    g.setLineDash(dash || []); g.lineWidth = width; g.strokeStyle = color; g.strokeRect(x, y, w, h);
+    if (label) {
+      g.setLineDash([]); g.font = "600 12px system-ui, sans-serif";
+      const tw = g.measureText(label).width + 8, ty = y > 18 ? y - 17 : y;
+      g.fillStyle = color; g.fillRect(x, ty, tw, 17);
+      g.fillStyle = "#0e1014"; g.fillText(label, x + 4, ty + 12.5);
+    }
+  }
+  function drawOverlay() {
+    const cam = ov.parentElement, g = prepCanvas(ov, cam);
+    if (!vs || !vs.on || !img.classList.contains("live")) return;
+    const r = fitRect(cam, img.naturalWidth || 4, img.naturalHeight || 3);
+    (vs.det || []).forEach(d => drawBox(g, r, d, "rgba(245,185,66,.85)", 1.5, [5, 4]));
+    if (vs.tgt) drawBox(g, r, vs.tgt[0], "#3ecf8e", 3, null, "legs " + (vs.tgt[0][4] / 100).toFixed(2));
+    const p = vs.plan;
+    if (p && p.path) {
+      const P = ([x, y]) => [r.x + x / 1000 * r.w, r.y + y / 1000 * r.h];
+      g.setLineDash([10, 7]); g.lineWidth = 4; g.lineCap = "round"; g.strokeStyle = "#3ea6ff";
+      g.beginPath();
+      p.path.forEach((pt, i) => { const [X, Y] = P(pt); i ? g.lineTo(X, Y) : g.moveTo(X, Y); });
+      g.stroke();
+      g.setLineDash([]); g.fillStyle = "#3ea6ff";
+      const [fx, fy] = P(p.path[p.path.length - 1]);
+      g.beginPath(); g.arc(fx, fy, 6, 0, 2 * Math.PI); g.fill();
+      const txt = `${$("vBear").textContent} · ${p.dist.toFixed(1)} m`;
+      g.font = "600 13px system-ui, sans-serif";
+      const tw = g.measureText(txt).width + 12;
+      g.fillStyle = "#000a"; g.fillRect(r.x + 8, r.y + r.h - 30, tw, 22);
+      g.fillStyle = "#fff"; g.fillText(txt, r.x + 14, r.y + r.h - 14);
+    }
+  }
+  addEventListener("resize", () => { drawOverlay(); drawTeach(); });
+
+  $("vOn").onclick = () => api("/api/vision", { on: vs && vs.on ? 0 : 1 })
+    .then(r => { if (r && "on" in r) { vs = r; renderVision(); } }).catch(() => toast("Car not reachable"));
+  const sendThr = debounce(() => send("/api/vision", { thr: $("vThr").value }), 200);
+  $("vThr").oninput = e => { $("vThrV").textContent = (e.target.value / 100).toFixed(2); if (!quiet) sendThr(); };
+
+  // teaching: snapshot -> drag a box -> label -> train
+  const teach = { img: null, id: 0, box: null, dets: [], used: false, start: null };
+  const teachMsg = t => $("teachMsg").textContent = t;
+  const teachRect = () => fitRect(teachEl, teach.img ? teach.img.naturalWidth : 4, teach.img ? teach.img.naturalHeight : 3);
+  function teachButtons() {
+    const ready = !!teach.img && !teach.used;
+    $("vPos").disabled = !(ready && teach.box && teach.box[2] >= 20 && teach.box[3] >= 20);
+    $("vNeg").disabled = !ready;
+  }
+  function drawTeach() {
+    const g = prepCanvas(snapCv, teachEl);
+    if (!teach.img) return;
+    const r = teachRect();
+    g.drawImage(teach.img, r.x, r.y, r.w, r.h);
+    if (teach.used) { g.fillStyle = "#0009"; g.fillRect(r.x, r.y, r.w, r.h); }
+    teach.dets.forEach(d => drawBox(g, r, d, "rgba(245,185,66,.9)", 1.5, [5, 4], "model " + (d[4] / 100).toFixed(2)));
+    if (teach.box) drawBox(g, r, teach.box, "#3ecf8e", 3, null, "legs");
+  }
+  function teachPoint(e) {
+    const b = teachEl.getBoundingClientRect(), r = teachRect();
+    const c = v => Math.max(0, Math.min(1000, v));
+    return [c((e.clientX - b.left - r.x) / r.w * 1000), c((e.clientY - b.top - r.y) / r.h * 1000)];
+  }
+  teachEl.addEventListener("pointerdown", e => {
+    if (!teach.img || teach.used) return;
+    teachEl.setPointerCapture(e.pointerId);
+    teach.start = teachPoint(e); teach.box = null;
+    drawTeach(); teachButtons();
+  });
+  teachEl.addEventListener("pointermove", e => {
+    if (!teach.start) return;
+    const [x0, y0] = teach.start, [x1, y1] = teachPoint(e);
+    teach.box = [Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0)];
+    drawTeach();
+  });
+  const teachEnd = () => { teach.start = null; teachButtons(); };
+  teachEl.addEventListener("pointerup", teachEnd);
+  teachEl.addEventListener("pointercancel", teachEnd);
+
+  $("vSnap").onclick = async () => {
+    $("vSnap").disabled = true;
+    try {
+      const r = await api("/api/vision", { snap: 1 }, 8000);
+      if (!r.ok) throw new Error(r.error || "failed");
+      const im = new Image();
+      if (usbOn()) {
+        const b64 = await usbRequest("/vision/snap", "/vision/snap", 10000);
+        if (!b64 || b64 === "-") throw new Error("no picture");
+        im.src = "data:image/jpeg;base64," + b64;
+      } else {
+        im.src = `${base()}/vision/snap.jpg?id=${r.snap}`;
+      }
+      await im.decode();
+      Object.assign(teach, { img: im, id: r.snap, box: null, dets: r.det || [], used: false });
+      $("snapPh").hidden = true;
+      teachMsg(teach.dets.length
+        ? "Drag a box around the legs (yellow = what the current model sees), or press “No legs here”."
+        : "Drag a box around the legs - from the floor up - then press “These are legs”. No one in the picture? Press “No legs here”.");
+      drawTeach(); teachButtons();
+    } catch (e) { toast("Snapshot: " + e.message); }
+    finally { $("vSnap").disabled = false; }
+  };
+
+  async function label(params) {
+    try {
+      const r = await api("/api/vision", { ...params, snap: teach.id }, 5000);
+      if (!r.ok) throw new Error(r.error);
+      teach.used = true; drawTeach(); teachButtons();
+      teachMsg(`Added ${r.added} samples - now ${r.pos} legs / ${r.neg} not-legs. Take another snapshot, or press Train.`);
+      vPoll(true);
+    } catch (e) { toast(e.message); }
+  }
+  $("vPos").onclick = () => label({ pos: teach.box.map(Math.round).join(",") });
+  $("vNeg").onclick = () => label({ neg: 1 });
+
+  $("vTrain").onclick = async () => {
+    $("vTrain").disabled = true;
+    teachMsg("Training on the car…");
+    try {
+      const r = await api("/api/vision", { train: 1 }, 20000);
+      if (!r.ok) throw new Error(r.error);
+      teachMsg(`Trained in ${(r.ms / 1000).toFixed(1)} s on ${r.pos + r.neg} samples. Training accuracy: legs ${r.acc[0]}%, ` +
+        `not-legs ${r.acc[1]}%. Turn the detector on to try it, and teach more pictures where it is wrong.`);
+      vPoll(true);
+    } catch (e) { teachMsg(""); toast("Train: " + e.message); }
+    finally { $("vTrain").disabled = false; }
+  };
+  $("vReset").onclick = async () => {
+    if (!confirm("Delete all teaching samples and the trained model?")) return;
+    try { await api("/api/vision", { reset: 1 }, 5000); } catch (e) { return toast("Car not reachable"); }
+    Object.assign(teach, { img: null, box: null, dets: [], used: false });
+    $("snapPh").hidden = false; drawTeach(); teachButtons();
+    teachMsg("All teaching data deleted.");
+    vPoll(true);
+  };
 })();
 </script>
 </body>
