@@ -1,0 +1,715 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Freenove 4WD Car</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --bg: #0e1014; --card: #161a22; --card2: #1c212b; --line: #262c38;
+    --text: #e6e9ef; --muted: #8a93a6; --accent: #3ea6ff; --accent2: #1f6fb8;
+    --good: #3ecf8e; --warn: #f5b942; --bad: #ff5d5d;
+    --r: 14px;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { padding: 12px; padding-bottom: 40px; }
+  h2 { font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase;
+    color: var(--muted); margin: 0 0 12px; display: flex; align-items: center; gap: 8px; }
+  h2 .sp { flex: 1; }
+  button, select, input[type=text] {
+    font: inherit; color: var(--text); background: var(--card2); border: 1px solid var(--line);
+    border-radius: 10px; padding: 8px 12px; cursor: pointer; touch-action: manipulation; }
+  button:hover { border-color: #3a4352; }
+  button:active { transform: translateY(1px); }
+  button.on, .seg button.on { background: var(--accent2); border-color: var(--accent); }
+  input[type=text] { cursor: text; width: 100%; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  input[type=color] { width: 44px; height: 36px; border: 1px solid var(--line); border-radius: 10px;
+    background: var(--card2); padding: 2px; cursor: pointer; }
+  label { color: var(--muted); font-size: 12px; }
+  .muted { color: var(--muted); }
+  .mono { font-family: ui-monospace, Consolas, monospace; }
+
+  /* header */
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 12px; }
+  header h1 { font-size: 17px; margin: 0; font-weight: 650; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--bad); display: inline-block; }
+  .dot.ok { background: var(--good); box-shadow: 0 0 8px var(--good); }
+  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 999px;
+    background: var(--card); border: 1px solid var(--line); font-size: 13px; }
+  .grow { flex: 1; }
+  .seg { display: inline-flex; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 3px; gap: 3px; }
+  .seg button { border: 1px solid transparent; background: transparent; padding: 6px 12px; border-radius: 9px; }
+  #stop { background: var(--bad); border-color: var(--bad); color: #fff; font-weight: 700;
+    padding: 9px 22px; letter-spacing: .05em; }
+  .batt { width: 26px; height: 12px; border: 2px solid var(--muted); border-radius: 3px; position: relative; }
+  .batt::after { content: ""; position: absolute; right: -5px; top: 2px; width: 3px; height: 4px; background: var(--muted); border-radius: 1px; }
+  .batt i { position: absolute; left: 1px; top: 1px; bottom: 1px; width: 0; background: var(--good); border-radius: 1px; }
+
+  /* layout */
+  .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); }
+  .grid > * { min-width: 0; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: 14px; }
+  .wide { grid-column: span 2; }
+  @media (max-width: 700px) { .wide { grid-column: auto; } }
+  .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .row + .row { margin-top: 10px; }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; }
+  .kv b { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+  .field { display: grid; gap: 4px; margin-top: 10px; }
+  .field .top { display: flex; justify-content: space-between; }
+  .field .top span { font-variant-numeric: tabular-nums; }
+
+  /* camera */
+  .cam { position: relative; background: #000; border-radius: 10px; overflow: hidden; aspect-ratio: 4 / 3;
+    display: flex; align-items: center; justify-content: center; }
+  .cam img { width: 100%; height: 100%; object-fit: contain; display: block; visibility: hidden; }
+  .cam img.live { visibility: visible; }
+  .cam .ph { position: absolute; color: var(--muted); text-align: center; padding: 20px; }
+  .cam .badge { position: absolute; left: 8px; top: 8px; background: #000a; padding: 2px 8px; border-radius: 6px; font-size: 12px; }
+
+  /* joystick */
+  .drive { display: grid; grid-template-columns: auto 1fr; gap: 16px; align-items: center; }
+  @media (max-width: 420px) { .drive { grid-template-columns: 1fr; justify-items: center; }
+    body { padding: 8px; } header h1 { font-size: 15px; } .seg button { padding: 6px 8px; font-size: 13px; } #stop { padding: 9px 16px; } }
+  #joy { width: 190px; height: 190px; border-radius: 50%; position: relative; touch-action: none;
+    background: radial-gradient(circle, #202633 0%, #161a22 70%); border: 2px solid var(--line); user-select: none; }
+  #joy::before, #joy::after { content: ""; position: absolute; background: var(--line); }
+  #joy::before { left: 50%; top: 12%; bottom: 12%; width: 1px; }
+  #joy::after { top: 50%; left: 12%; right: 12%; height: 1px; }
+  #knob { position: absolute; width: 70px; height: 70px; left: 60px; top: 60px; border-radius: 50%;
+    background: radial-gradient(circle at 35% 30%, #5bb6ff, var(--accent2)); box-shadow: 0 4px 14px #0008; z-index: 1; pointer-events: none; }
+  .bars { display: grid; gap: 7px; width: 100%; }
+  .bar { display: grid; grid-template-columns: 28px 1fr 46px; gap: 8px; align-items: center; font-size: 12px; }
+  .track { height: 10px; background: var(--card2); border-radius: 5px; position: relative; overflow: hidden; }
+  .track::before { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: var(--line); }
+  .track i { position: absolute; top: 0; bottom: 0; background: var(--accent); }
+  .meter { height: 10px; background: var(--card2); border-radius: 5px; overflow: hidden; }
+  .meter i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+
+  /* sensors */
+  .big { font-size: 30px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .big small { font-size: 14px; color: var(--muted); font-weight: 500; }
+  .sensors { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .sensors > div { background: var(--card2); border-radius: 10px; padding: 10px 12px; }
+  .lt { display: flex; gap: 10px; margin-top: 6px; }
+  .lt div { flex: 1; text-align: center; font-size: 12px; color: var(--muted); }
+  .lt i { display: block; height: 28px; border-radius: 8px; border: 2px solid var(--line); background: #e9edf3; margin-bottom: 4px; }
+  .lt i.on { background: #000; border-color: var(--accent); }
+
+  /* leds */
+  .ring { width: 170px; height: 170px; position: relative; margin: 4px auto 6px; }
+  .ring button { position: absolute; width: 30px; height: 30px; border-radius: 50%; padding: 0; left: 70px; top: 70px;
+    border: 2px solid var(--line); background: #000; }
+  .modes { display: flex; flex-wrap: wrap; gap: 6px; }
+  .modes button { padding: 6px 10px; font-size: 13px; }
+
+  .hint { font-size: 12px; color: var(--muted); margin-top: 10px; }
+  kbd { background: var(--card2); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; font-size: 11px; }
+  .toast { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); background: var(--bad); color: #fff;
+    padding: 8px 14px; border-radius: 10px; display: none; z-index: 10; }
+  #log { background: #0b0d11; border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin: 10px 0 0;
+    font-size: 11px; color: var(--muted); white-space: pre-wrap; min-height: 3.5em; max-height: 10em; overflow: auto; }
+  #usbBtn.on { background: #1d3b2c; border-color: var(--good); }
+  .chk { display: inline-flex; align-items: center; gap: 6px; color: var(--text); font-size: 13px; }
+</style>
+</head>
+<body>
+
+<header>
+  <span class="dot" id="conn"></span>
+  <h1>Freenove 4WD Car</h1>
+  <span class="muted" id="link">offline</span>
+  <span class="pill" title="Battery"><span class="batt"><i id="battFill"></i></span><span id="battTxt">-- V</span></span>
+  <span class="grow"></span>
+  <button id="usbBtn" title="Control the car over the USB cable (Chrome / Edge)">Connect USB</button>
+  <div class="seg" id="modeSeg">
+    <button data-mode="manual" class="on">Manual</button>
+    <button data-mode="line">Line follow</button>
+    <button data-mode="avoid">Avoid obstacles</button>
+  </div>
+  <button id="stop" title="Space">STOP</button>
+</header>
+
+<div class="grid">
+
+  <!-- Camera -->
+  <section class="card wide">
+    <h2>Camera <span class="sp"></span><span id="fps" class="muted mono"></span></h2>
+    <div class="cam">
+      <img id="camImg" alt="">
+      <div class="ph" id="camPh">Camera off</div>
+      <span class="badge" id="camBadge" hidden></span>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button id="camToggle" class="on">Stream on</button>
+      <select id="camFs">
+        <option>QVGA</option><option>CIF</option><option selected>VGA</option><option>SVGA</option>
+        <option>XGA</option><option>HD</option><option>UXGA</option>
+      </select>
+      <button id="vflip">Flip</button>
+      <button id="hmirror">Mirror</button>
+      <button id="snap">Snapshot</button>
+    </div>
+    <div class="field">
+      <div class="top"><label>JPEG quality (lower = sharper, slower)</label><span id="camQv">12</span></div>
+      <input type="range" id="camQ" min="6" max="40" value="12">
+    </div>
+    <div class="hint" id="camHint" hidden>Over the USB cable pick QVGA for smoother video (frames are sent one by one at 921600 baud).</div>
+  </section>
+
+  <!-- Drive -->
+  <section class="card">
+    <h2>Drive</h2>
+    <div class="drive">
+      <div id="joy"><div id="knob"></div></div>
+      <div class="bars">
+        <div class="bar"><span>M1</span><div class="track"><i id="mb0"></i></div><span class="mono muted" id="mv0">0</span></div>
+        <div class="bar"><span>M2</span><div class="track"><i id="mb1"></i></div><span class="mono muted" id="mv1">0</span></div>
+        <div class="bar"><span>M3</span><div class="track"><i id="mb2"></i></div><span class="mono muted" id="mv2">0</span></div>
+        <div class="bar"><span>M4</span><div class="track"><i id="mb3"></i></div><span class="mono muted" id="mv3">0</span></div>
+        <div class="muted" style="font-size:12px">M1/M2 left side, M3/M4 right side</div>
+      </div>
+    </div>
+    <div class="field">
+      <div class="top"><label>Max speed</label><span id="speedV">--</span></div>
+      <input type="range" id="speed" min="1000" max="4095" step="5" value="2600">
+    </div>
+    <div class="hint">Keyboard: <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrows to drive, <kbd>Space</kbd> stop,
+      <kbd>J</kbd><kbd>L</kbd> pan, <kbd>I</kbd><kbd>K</kbd> tilt, <kbd>H</kbd> horn</div>
+  </section>
+
+  <!-- Sensors -->
+  <section class="card">
+    <h2>Sensors</h2>
+    <div class="sensors">
+      <div>
+        <label>Ultrasonic distance</label>
+        <div class="big" id="dist">--<small> cm</small></div>
+        <div class="meter"><i id="distBar"></i></div>
+      </div>
+      <div>
+        <label>Line tracker</label>
+        <div class="lt">
+          <div><i id="lt0"></i>L</div><div><i id="lt1"></i>M</div><div><i id="lt2"></i>R</div>
+        </div>
+      </div>
+      <div>
+        <label>Light (photoresistor)</label>
+        <div class="big" id="light">--<small> mV</small></div>
+        <div class="meter"><i id="lightBar"></i></div>
+      </div>
+      <div>
+        <label>Battery</label>
+        <div class="big" id="bat">--<small> V</small></div>
+        <div class="muted" id="batSub">--</div>
+      </div>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <div class="grow">
+        <label>IR remote, last key</label>
+        <div><b class="mono" id="irCode">-</b> <span class="muted" id="irName"></span> <span class="muted" id="irCount"></span></div>
+      </div>
+      <label class="chk"><input type="checkbox" id="irDrive" checked> Drive with remote</label>
+    </div>
+  </section>
+
+  <!-- Head / servos -->
+  <section class="card">
+    <h2>Head (servos) <span class="sp"></span><button id="center">Center</button></h2>
+    <div class="field">
+      <div class="top"><label>Pan (servo 1)</label><span id="panV">90°</span></div>
+      <input type="range" id="pan" min="0" max="180" value="90">
+    </div>
+    <div class="field">
+      <div class="top"><label>Tilt (servo 2)</label><span id="tiltV">90°</span></div>
+      <input type="range" id="tilt" min="80" max="180" value="90">
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button data-pan="150">◀ Look left</button>
+      <button data-pan="90">Ahead</button>
+      <button data-pan="30">Look right ▶</button>
+    </div>
+  </section>
+
+  <!-- Lights -->
+  <section class="card">
+    <h2>Lights (12 × WS2812)</h2>
+    <div class="ring" id="ring"></div>
+    <div class="row">
+      <input type="color" id="ledColor" value="#0040ff">
+      <div class="grow field" style="margin:0">
+        <div class="top"><label>Brightness</label><span id="ledBv">40</span></div>
+        <input type="range" id="ledB" min="0" max="255" value="40">
+      </div>
+    </div>
+    <div class="modes" style="margin-top:10px" id="ledModes">
+      <button data-led="off">Off</button><button data-led="solid">Solid</button><button data-led="blink">Blink</button>
+      <button data-led="breathe">Breathe</button><button data-led="rainbow">Rainbow</button><button data-led="chase">Chase</button>
+      <button data-led="police">Police</button><button data-led="custom" disabled>Custom</button>
+    </div>
+    <div class="hint">Tap an LED on the ring to paint it with the selected color.</div>
+  </section>
+
+  <!-- Sound -->
+  <section class="card">
+    <h2>Buzzer</h2>
+    <div class="row">
+      <button id="horn">Horn (hold)</button>
+      <button id="beep">Beep</button>
+      <button id="tune">Play tune</button>
+      <button id="chess">♟ Chess (slowed)</button>
+      <button id="buzzStop">Stop</button>
+    </div>
+    <div class="field">
+      <div class="top"><label>Tone</label><span id="hzV">2000 Hz</span></div>
+      <input type="range" id="hz" min="200" max="5000" step="50" value="2000">
+    </div>
+  </section>
+
+  <!-- Motor setup -->
+  <section class="card">
+    <h2>Motor test &amp; setup</h2>
+    <div class="muted" style="font-size:12px;margin-bottom:8px">Lift the car first. Each button spins one wheel for 1 s.</div>
+    <div class="kv" style="grid-template-columns:auto auto auto 1fr;align-items:center">
+      <span>M1</span><button data-mt="0" data-dir="1">▲</button><button data-mt="0" data-dir="-1">▼</button><label class="chk"><input type="checkbox" data-inv="0"> reverse</label>
+      <span>M2</span><button data-mt="1" data-dir="1">▲</button><button data-mt="1" data-dir="-1">▼</button><label class="chk"><input type="checkbox" data-inv="1"> reverse</label>
+      <span>M3</span><button data-mt="2" data-dir="1">▲</button><button data-mt="2" data-dir="-1">▼</button><label class="chk"><input type="checkbox" data-inv="2"> reverse</label>
+      <span>M4</span><button data-mt="3" data-dir="1">▲</button><button data-mt="3" data-dir="-1">▼</button><label class="chk"><input type="checkbox" data-inv="3"> reverse</label>
+      <span>All</span><button data-mt="-1" data-dir="1">▲</button><button data-mt="-1" data-dir="-1">▼</button><span></span>
+    </div>
+    <div class="row" style="margin-top:10px"><label class="chk"><input type="checkbox" id="swap"> Swap left / right side</label></div>
+    <div class="field">
+      <div class="top"><label>Minimum duty (motors stall below this)</label><span id="minV">--</span></div>
+      <input type="range" id="minDuty" min="0" max="3000" step="10" value="1300">
+    </div>
+    <div class="hint">Settings are saved on the car.</div>
+  </section>
+
+  <!-- System -->
+  <section class="card">
+    <h2>System</h2>
+    <div class="kv">
+      <span class="muted">Connection</span><b id="linkSys">--</b>
+      <span class="muted">Uptime</span><b id="up">--</b>
+      <span class="muted">Free heap / PSRAM</span><b id="mem">--</b>
+      <span class="muted">Hotspot clients</span><b id="clients">--</b>
+      <span class="muted">Home WiFi</span><b id="sta">--</b>
+      <span class="muted">Motor driver</span><b id="pca">--</b>
+      <span class="muted">Camera</span><b id="camSt">--</b>
+    </div>
+    <div class="field" id="addrBox" hidden>
+      <label>Car address (this page was opened from a file)</label>
+      <div class="row"><input type="text" id="addr" value="192.168.4.1"><button id="addrSet">Connect</button></div>
+    </div>
+    <pre id="log"></pre>
+  </section>
+
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const qsa = s => [...document.querySelectorAll(s)];
+
+  // ---------- connection: WiFi (HTTP) or USB cable (Web Serial) ----------
+  const fromFile = !location.host;
+  let host = fromFile ? (localStorage.carHost || "192.168.4.1") : location.hostname;
+  const base = () => fromFile ? `http://${host}` : "";
+  if (fromFile) { $("addrBox").hidden = false; $("addr").value = host; }
+  $("addrSet").onclick = () => { host = $("addr").value.trim(); localStorage.carHost = host; restartCamera(); };
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+  // USB protocol: send "/api/x?a=1\n"; the car answers "@/api/x {json}" (status, errors, camera frames).
+  // Lines starting with "#" are the car's log messages.
+  const usb = { port: null, writer: null, reader: null, closed: null, waiters: {} };
+  const usbOn = () => !!usb.writer;
+  const enc = new TextEncoder();
+
+  function logLine(t) { const el = $("log"); el.textContent = (el.textContent + t + "\n").split("\n").slice(-9).join("\n"); el.scrollTop = 1e6; }
+
+  function usbHandle(line) {
+    if (line.startsWith("@")) {
+      const sp = line.indexOf(" ");
+      const path = sp < 0 ? line.slice(1) : line.slice(1, sp), payload = sp < 0 ? "" : line.slice(sp + 1);
+      const q = usb.waiters[path];
+      if (q && q.length) q.shift()(payload);
+      else if (payload.includes('"ok":false')) toast(path + ": " + payload);
+    } else if (line.trim() && /^[\x20-\x7e]+$/.test(line)) {
+      logLine(line.replace(/^#\s?/, ""));
+    }
+  }
+  async function usbReadLoop() {
+    let buf = "";
+    try {
+      for (;;) {
+        const { value, done } = await usb.reader.read();
+        if (done) break;
+        buf += value;
+        let i;
+        while ((i = buf.indexOf("\n")) >= 0) { usbHandle(buf.slice(0, i).replace(/\r$/, "")); buf = buf.slice(i + 1); }
+        if (buf.length > 500000) buf = "";
+      }
+    } catch (e) { /* port lost */ }
+    usbDisconnect();
+  }
+  async function usbConnect() {
+    if (!("serial" in navigator)) { toast("USB control needs Chrome or Edge on a computer"); return; }
+    let port;
+    try { port = await navigator.serial.requestPort(); } catch (e) { return; }  // picker cancelled
+    try { await port.open({ baudRate: 921600, bufferSize: 65536 }); }
+    catch (e) { toast("Cannot open the port - close the PlatformIO serial monitor first"); return; }
+    usb.port = port;
+    const dec = new TextDecoderStream();
+    usb.closed = port.readable.pipeTo(dec.writable).catch(() => {});
+    usb.reader = dec.readable.getReader();
+    usb.writer = port.writable.getWriter();
+    online = false; synced = false; fails = 0;
+    logLine("USB connected");
+    updateLink();
+    usbReadLoop();
+    restartCamera();
+  }
+  async function usbDisconnect() {
+    if (!usb.port) return;
+    const { port, reader, writer, closed } = usb;
+    usb.port = usb.writer = usb.reader = null;
+    for (const k in usb.waiters) usb.waiters[k].splice(0).forEach(fn => fn(null));
+    try { await reader.cancel(); } catch (e) {}
+    await closed;
+    try { writer.releaseLock(); } catch (e) {}
+    try { await port.close(); } catch (e) {}
+    online = false; synced = false;
+    logLine("USB disconnected");
+    updateLink();
+    restartCamera();
+  }
+  $("usbBtn").onclick = () => usbOn() ? usbDisconnect() : usbConnect();
+  if ("serial" in navigator) navigator.serial.addEventListener("disconnect", e => { if (e.target === usb.port) usbDisconnect(); });
+
+  function usbWrite(line) {
+    if (!usb.writer) return Promise.reject(new Error("USB not connected"));
+    return usb.writer.write(enc.encode(line + "\n"));
+  }
+  function usbRequest(path, line, timeout) {  // resolves with the payload of the "@path ..." reply
+    return new Promise((resolve, reject) => {
+      const q = (usb.waiters[path] ||= []);
+      const drop = () => { const i = q.indexOf(fn); if (i >= 0) q.splice(i, 1); };
+      const t = setTimeout(() => { drop(); reject(new Error("timeout")); }, timeout);
+      const fn = payload => { clearTimeout(t); payload === null ? reject(new Error("closed")) : resolve(payload); };
+      q.push(fn);
+      usbWrite(line).catch(e => { clearTimeout(t); drop(); reject(e); });
+    });
+  }
+
+  function updateLink() {
+    const t = online ? (usbOn() ? "USB cable" : "WiFi") : (usbOn() ? "USB - waiting for car…" : "offline");
+    $("link").textContent = t;
+    $("linkSys").textContent = t;
+    $("usbBtn").textContent = usbOn() ? "Disconnect USB" : "Connect USB";
+    $("usbBtn").classList.toggle("on", usbOn());
+  }
+
+  async function api(path, params = {}, timeout = 1500) {
+    const qs = new URLSearchParams(params).toString();
+    if (usbOn()) {
+      const line = path + (qs ? "?" + qs : "");
+      if (path === "/api/status") return JSON.parse(await usbRequest(path, line, timeout));
+      await usbWrite(line);
+      return { ok: true };
+    }
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), timeout);
+    try {
+      const r = await fetch(`${base()}${path}${qs ? "?" + qs : ""}`, { signal: ctl.signal, cache: "no-store" });
+      return await r.json();
+    } finally { clearTimeout(t); }
+  }
+  const send = (path, params) => api(path, params).catch(() => {});
+  const debounce = (fn, ms = 120) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+
+  let toastT;
+  function toast(msg) { const t = $("toast"); t.textContent = msg; t.style.display = "block"; clearTimeout(toastT); toastT = setTimeout(() => t.style.display = "none", 2500); }
+
+  // ---------- status polling ----------
+  let synced = false, online = false, pending = false, fails = 0, st = {};
+  async function poll() {
+    if (pending) return;
+    pending = true;
+    try {
+      st = await api("/api/status");
+      fails = 0;
+      if (!online) { online = true; synced = false; }
+      render(st);
+    } catch (e) {
+      if (++fails >= 3 && online) { online = false; synced = false; toast("Lost connection to the car"); }
+    } finally {
+      pending = false;
+      $("conn").classList.toggle("ok", online);
+      updateLink();
+    }
+  }
+  setInterval(poll, 300);
+  poll();
+
+  const IR_KEYS = { "FF02FD": "▲ forward", "FF9867": "▼ back", "FFE01F": "◀ left", "FF906F": "▶ right" };
+  const fmtUp = s => { const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return (h ? h + "h " : "") + m + "m " + (s % 60) + "s"; };
+
+  function render(s) {
+    // battery
+    const noBatt = s.bat < 1;
+    $("battTxt").textContent = noBatt ? "OFF" : `${s.bat.toFixed(2)} V · ${s.batPct}%`;
+    const bf = $("battFill");
+    bf.style.width = (noBatt ? 0 : Math.max(4, s.batPct)) * 0.2 + "px";
+    bf.style.background = s.batPct < 20 ? "var(--bad)" : s.batPct < 45 ? "var(--warn)" : "var(--good)";
+    $("bat").innerHTML = (noBatt ? "--" : s.bat.toFixed(2)) + "<small> V</small>";
+    $("batSub").textContent = noBatt ? "Switch is OFF or no batteries" : `${s.batPct}% · pin ${s.batMv} mV`;
+
+    // mode
+    qsa("#modeSeg button").forEach(b => b.classList.toggle("on", b.dataset.mode === s.mode));
+
+    // motors
+    for (let i = 0; i < 4; i++) {
+      const v = s.m[i], pct = Math.abs(v) / 4095 * 50, el = $("mb" + i);
+      el.style.left = v >= 0 ? "50%" : (50 - pct) + "%";
+      el.style.width = pct + "%";
+      el.style.background = v >= 0 ? "var(--accent)" : "var(--warn)";
+      $("mv" + i).textContent = v;
+    }
+
+    // sensors
+    const d = s.dist;
+    $("dist").innerHTML = (d < 0 ? "--" : d.toFixed(0)) + "<small> cm</small>";
+    const db = $("distBar");
+    db.style.width = (d < 0 ? 0 : Math.min(100, d / 2)) + "%";
+    db.style.background = d >= 0 && d < 20 ? "var(--bad)" : d >= 0 && d < 50 ? "var(--warn)" : "var(--good)";
+    for (let i = 0; i < 3; i++) $("lt" + i).classList.toggle("on", s.track >= 0 && (s.track >> i) & 1);
+    $("light").innerHTML = s.light + "<small> mV</small>";
+    $("lightBar").style.width = Math.min(100, s.light / 31) + "%";
+    $("irCode").textContent = s.ir === "-" ? "-" : "0x" + s.ir;
+    $("irName").textContent = IR_KEYS[s.ir] || "";
+    $("irCount").textContent = s.irCount ? `(${s.irCount} presses)` : "";
+
+    // leds
+    s.px.forEach((c, i) => ring[i].style.background = "#" + c);
+    qsa("#ledModes button").forEach(b => b.classList.toggle("on", b.dataset.led === s.led.mode));
+
+    // camera
+    $("fps").textContent = s.cam ? `${s.fs} · ${s.fps.toFixed(1)} fps` : "";
+    $("camHint").hidden = !(usbOn() && s.cam && !["QVGA", "CIF"].includes(s.fs));
+    $("vflip").classList.toggle("on", !!s.vflip);
+    $("hmirror").classList.toggle("on", !!s.hmirror);
+
+    // system
+    $("up").textContent = fmtUp(s.up);
+    $("mem").textContent = `${(s.heap / 1024).toFixed(0)} KB / ${(s.psram / 1024).toFixed(0)} KB`;
+    $("clients").textContent = s.clients;
+    $("sta").textContent = s.sta ? `${s.sta} (${s.rssi} dBm)` : "not connected";
+    $("pca").textContent = s.pca ? "PCA9685 OK" : "NOT FOUND";
+    $("camSt").textContent = s.cam ? `OV2640 OK · ${s.viewers} viewer(s)` : "not available";
+
+    if (!synced) {  // copy the car's settings into the controls once per connection
+      synced = true;
+      setRange("speed", s.speed, true); setRange("minDuty", s.minDuty, true);
+      setRange("pan", s.servo[0], true); setRange("tilt", s.servo[1], true);
+      setRange("ledB", s.led.b, true); $("ledColor").value = "#" + s.led.c.toLowerCase();
+      $("irDrive").checked = !!s.irDrive; $("swap").checked = !!s.swap;
+      qsa("[data-inv]").forEach(c => c.checked = !!((s.inv >> +c.dataset.inv) & 1));
+      if (s.cam) { $("camFs").value = s.fs; setRange("camQ", s.q, true); }
+      if (!s.cam) $("camPh").textContent = "Camera not available";
+    }
+  }
+  // quiet = update the control + its label without sending the value back to the car
+  let quiet = false;
+  function setRange(id, v, isQuiet = false) {
+    const el = $(id); el.value = v;
+    quiet = isQuiet; el.dispatchEvent(new Event("input")); quiet = false;
+  }
+
+  // ---------- mode / stop ----------
+  qsa("#modeSeg button").forEach(b => b.onclick = () => send("/api/mode", { m: b.dataset.mode }));
+  function stopAll() { joyX = joyY = 0; keys.clear(); placeKnob(0, 0); send("/api/stop"); }
+  $("stop").onclick = stopAll;
+
+  // ---------- driving ----------
+  let joyX = 0, joyY = 0, joyActive = false;
+  const keys = new Set();
+  const joy = $("joy"), knob = $("knob");
+  function placeKnob(x, y) {
+    const r = (joy.clientWidth - knob.clientWidth) / 2;
+    knob.style.left = r + x * r + "px";
+    knob.style.top = r - y * r + "px";
+  }
+  function joyMove(e) {
+    const b = joy.getBoundingClientRect();
+    let x = (e.clientX - b.left - b.width / 2) / (b.width / 2 - 35);
+    let y = -(e.clientY - b.top - b.height / 2) / (b.height / 2 - 35);
+    const m = Math.hypot(x, y);
+    if (m > 1) { x /= m; y /= m; }
+    joyX = x; joyY = y; placeKnob(x, y);
+  }
+  placeKnob(0, 0);
+  joy.addEventListener("pointerdown", e => { joyActive = true; joy.setPointerCapture(e.pointerId); joyMove(e); });
+  joy.addEventListener("pointermove", e => joyActive && joyMove(e));
+  const joyEnd = () => { joyActive = false; joyX = joyY = 0; placeKnob(0, 0); };
+  joy.addEventListener("pointerup", joyEnd);
+  joy.addEventListener("pointercancel", joyEnd);
+
+  function mix(x, y) {  // arcade drive -> left / right percent
+    let l = y + x, r = y - x;
+    const m = Math.max(1, Math.abs(l), Math.abs(r));
+    return [Math.round(l / m * 100), Math.round(r / m * 100)];
+  }
+  let lastSent = "0,0", stopRepeats = 0;
+  setInterval(() => {
+    let x = joyX, y = joyY;
+    if (!joyActive && keys.size) {
+      y = (keys.has("w") ? 1 : 0) - (keys.has("s") ? 1 : 0);
+      x = (keys.has("d") ? 1 : 0) - (keys.has("a") ? 1 : 0);
+      if (y) x *= 0.6;
+    }
+    if (Math.hypot(x, y) < 0.08) { x = 0; y = 0; }
+    const [l, r] = mix(x, y), cur = `${l},${r}`;
+    if (l || r) { send("/api/drive", { l, r }); stopRepeats = 2; }  // keep-alive for the watchdog
+    else if (cur !== lastSent || stopRepeats > 0) { send("/api/drive", { l: 0, r: 0 }); stopRepeats--; }
+    lastSent = cur;
+  }, 100);
+
+  const KEYMAP = { ArrowUp: "w", ArrowDown: "s", ArrowLeft: "a", ArrowRight: "d", w: "w", a: "a", s: "s", d: "d" };
+  let hornDown = false;
+  addEventListener("keydown", e => {
+    if (e.target.tagName === "INPUT" && e.target.type === "text") return;
+    const k = KEYMAP[e.key] || KEYMAP[e.key.toLowerCase()];
+    if (k) { keys.add(k); e.preventDefault(); return; }
+    switch (e.key.toLowerCase()) {
+      case " ": stopAll(); e.preventDefault(); break;
+      case "j": nudge("pan", 10); break;
+      case "l": nudge("pan", -10); break;
+      case "i": nudge("tilt", 10); break;
+      case "k": nudge("tilt", -10); break;
+      case "h": if (!hornDown) { hornDown = true; hornStart(); } break;
+    }
+  });
+  addEventListener("keyup", e => {
+    const k = KEYMAP[e.key] || KEYMAP[e.key.toLowerCase()];
+    if (k) keys.delete(k);
+    if (e.key.toLowerCase() === "h") { hornDown = false; hornStop(); }
+  });
+  addEventListener("blur", () => { keys.clear(); joyEnd(); });
+
+  const pct = v => Math.round(v / 4095 * 100) + "%";
+  $("speed").oninput = e => $("speedV").textContent = pct(e.target.value);
+  $("speed").onchange = e => send("/api/config", { speed: e.target.value });
+  $("minDuty").oninput = e => $("minV").textContent = e.target.value;
+  $("minDuty").onchange = e => send("/api/config", { min: e.target.value });
+
+  // ---------- servos ----------
+  const sendServo = debounce(() => send("/api/servo", { pan: $("pan").value, tilt: $("tilt").value }), 60);
+  ["pan", "tilt"].forEach(id => $(id).oninput = e => { $(id + "V").textContent = e.target.value + "°"; if (synced && !quiet) sendServo(); });
+  function nudge(id, d) { const el = $(id); el.value = +el.value + d; el.dispatchEvent(new Event("input")); }
+  $("center").onclick = () => { setRange("pan", 90); setRange("tilt", 90); };
+  qsa("[data-pan]").forEach(b => b.onclick = () => setRange("pan", b.dataset.pan));
+
+  // ---------- lights ----------
+  const ring = [];
+  for (let i = 0; i < 12; i++) {
+    const b = document.createElement("button"), a = i / 12 * 2 * Math.PI - Math.PI / 2;
+    b.style.transform = `translate(${Math.cos(a) * 68}px, ${Math.sin(a) * 68}px)`;
+    b.title = "LED " + (i + 1);
+    b.onclick = () => send("/api/pixel", { i, c: $("ledColor").value.slice(1) });
+    $("ring").appendChild(b); ring.push(b);
+  }
+  qsa("[data-led]").forEach(b => b.onclick = () => send("/api/led", { mode: b.dataset.led }));
+  $("ledColor").oninput = debounce(e => {
+    const p = { c: e.target.value.slice(1) };
+    if (st.led && (st.led.mode === "off")) p.mode = "solid";
+    if (st.led && st.led.mode !== "custom") send("/api/led", p);
+  }, 80);
+  $("ledB").oninput = e => { $("ledBv").textContent = e.target.value; if (synced && !quiet) sendBright(); };
+  const sendBright = debounce(() => send("/api/led", { b: $("ledB").value }), 80);
+
+  // ---------- buzzer ----------
+  let hornTimer = null;
+  function hornStart() {
+    const go = () => send("/api/buzz", { hz: $("hz").value, ms: 350 });
+    go(); clearInterval(hornTimer); hornTimer = setInterval(go, 250);
+  }
+  function hornStop() { clearInterval(hornTimer); hornTimer = null; send("/api/buzz", { hz: 0, ms: 0 }); }
+  const horn = $("horn");
+  horn.addEventListener("pointerdown", e => { horn.setPointerCapture(e.pointerId); hornStart(); });
+  ["pointerup", "pointercancel"].forEach(ev => horn.addEventListener(ev, hornStop));
+  $("beep").onclick = () => send("/api/buzz", { hz: $("hz").value, ms: 150 });
+  $("tune").onclick = () => send("/api/buzz", { tune: 1 });
+  $("chess").onclick = () => send("/api/buzz", { tune: 2 });
+  $("buzzStop").onclick = () => send("/api/buzz", { hz: 0, ms: 0 });
+  $("hz").oninput = e => $("hzV").textContent = e.target.value + " Hz";
+
+  // ---------- motor test / setup ----------
+  qsa("[data-mt]").forEach(b => b.onclick = () =>
+    send("/api/motor", { i: b.dataset.mt, v: b.dataset.dir * $("speed").value, ms: 1000 }));
+  const sendInv = () => {
+    let m = 0;
+    qsa("[data-inv]").forEach(c => { if (c.checked) m |= 1 << +c.dataset.inv; });
+    send("/api/config", { inv: m });
+  };
+  qsa("[data-inv]").forEach(c => c.onchange = sendInv);
+  $("swap").onchange = e => send("/api/config", { swap: e.target.checked ? 1 : 0 });
+  $("irDrive").onchange = e => send("/api/ir", { drive: e.target.checked ? 1 : 0 });
+
+  // ---------- camera ----------
+  let streaming = true, camGen = 0;
+  const img = $("camImg");
+  const camMsg = t => { $("camPh").hidden = false; $("camPh").textContent = t; };
+  function restartCamera() {  // (re)start the stream on whatever link is active
+    camGen++;
+    img.classList.remove("live");
+    img.removeAttribute("src");
+    if (!streaming) return camMsg("Camera off");
+    camMsg("Connecting to camera…");
+    if (usbOn()) usbFrames(camGen);
+    else img.src = `http://${host}:81/stream?t=${Date.now()}`;
+  }
+  async function usbFrames(gen) {  // over USB: ask for one JPEG at a time
+    while (streaming && usbOn() && gen === camGen) {
+      try {
+        const b64 = await usbRequest("/capture", "/capture", 5000);
+        if (gen !== camGen) break;
+        if (b64 && b64 !== "-") { img.src = "data:image/jpeg;base64," + b64; await img.decode().catch(() => {}); }
+        else { camMsg("Camera not available"); await sleep(1000); }
+      } catch (e) { await sleep(300); }
+    }
+  }
+  img.onload = () => { $("camPh").hidden = true; img.classList.add("live"); };
+  img.onerror = () => {
+    if (usbOn() || !streaming) return;
+    img.classList.remove("live");
+    camMsg(fromFile ? "Not connected - click “Connect USB”, or join the car's WiFi" : "No camera stream, retrying…");
+    const gen = camGen;
+    setTimeout(() => { if (gen === camGen && streaming && !usbOn()) restartCamera(); }, 2000);
+  };
+  $("camToggle").onclick = () => {
+    streaming = !streaming;
+    $("camToggle").classList.toggle("on", streaming);
+    $("camToggle").textContent = streaming ? "Stream on" : "Stream off";
+    restartCamera();
+  };
+  $("camFs").onchange = e => send("/api/cam", { fs: e.target.value });
+  $("camQ").oninput = e => { $("camQv").textContent = e.target.value; if (synced && !quiet) sendQ(); };
+  const sendQ = debounce(() => send("/api/cam", { q: $("camQ").value }), 200);
+  $("vflip").onclick = () => send("/api/cam", { vflip: st.vflip ? 0 : 1 });
+  $("hmirror").onclick = () => send("/api/cam", { hmirror: st.hmirror ? 0 : 1 });
+  $("snap").onclick = () => {
+    if (!usbOn()) return window.open(`${base()}/capture?t=${Date.now()}`, "_blank");
+    if (!img.src.startsWith("data:")) return toast("No camera frame yet");
+    const a = document.createElement("a");
+    a.href = img.src; a.download = `car-${Date.now()}.jpg`; a.click();
+  };
+  restartCamera();
+})();
+</script>
+</body>
+</html>
